@@ -1,0 +1,136 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+enum WebhookStatus {
+  RECEIVED
+  ENQUEUED
+  PROCESSED
+  REJECTED
+}
+enum ExecutionStatus {
+  QUEUED
+  VALIDATING
+  BLOCKED
+  GENERATING
+  PUBLISHING
+  REVIEW
+  FAILED
+  COMPLETED
+}
+enum OutboxStatus {
+  PENDING
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+model WebhookEvent {
+  id String @id @default(uuid())
+  externalEventId String @unique
+  source String @default("jira")
+  issueKey String
+  eventType String @default("status_changed")
+  payload Json
+  status WebhookStatus @default(RECEIVED)
+  correlationId String
+  receivedAt DateTime @default(now())
+  processedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@index([issueKey])
+  @@index([correlationId])
+  @@index([status])
+  @@index([createdAt])
+}
+model SddExecution {
+  id String @id @default(uuid())
+  issueKey String
+  projectKey String
+  eventId String @unique
+  status ExecutionStatus @default(QUEUED)
+  inputHash String?
+  definitionOfReadyScore Int?
+  definitionOfReadyResult Json?
+  specificationVersion Int?
+  promptVersion String?
+  schemaVersion String?
+  pullRequestNumber Int?
+  pullRequestUrl String?
+  errorCode String?
+  errorMessage String?
+  startedAt DateTime?
+  finishedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  specifications Specification[]
+  audits AuditLog[]
+  @@index([issueKey])
+  @@index([projectKey])
+  @@index([status])
+  @@index([inputHash])
+  @@index([createdAt])
+  @@unique([issueKey, specificationVersion])
+}
+model Specification {
+  id String @id @default(uuid())
+  executionId String @unique
+  execution SddExecution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+  issueKey String
+  version Int
+  inputHash String
+  structuredContent Json
+  createdAt DateTime @default(now())
+  artifacts GeneratedArtifact[]
+  @@unique([issueKey, version])
+  @@index([issueKey])
+  @@index([inputHash])
+}
+model GeneratedArtifact {
+  id String @id @default(uuid())
+  specificationId String
+  specification Specification @relation(fields: [specificationId], references: [id], onDelete: Cascade)
+  path String
+  contentHash String
+  artifactType String
+  createdAt DateTime @default(now())
+  @@index([specificationId])
+}
+model AuditLog {
+  id String @id @default(uuid())
+  executionId String?
+  execution SddExecution? @relation(fields: [executionId], references: [id], onDelete: SetNull)
+  issueKey String?
+  correlationId String
+  action String
+  actorType String @default("SYSTEM")
+  actorId String?
+  status String
+  metadata Json
+  createdAt DateTime @default(now())
+  @@index([executionId])
+  @@index([issueKey])
+  @@index([correlationId])
+  @@index([status])
+  @@index([createdAt])
+}
+model OutboxEvent {
+  id            String       @id @default(uuid())
+  aggregateType String
+  aggregateId   String
+  eventType     String
+  payload       Json
+  status        OutboxStatus @default(PENDING)
+  attempts      Int          @default(0)
+  availableAt   DateTime     @default(now())
+  processedAt   DateTime?
+  lastError     String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@unique([aggregateType, aggregateId, eventType])
+  @@index([status, availableAt])
+  @@index([createdAt])
+}
