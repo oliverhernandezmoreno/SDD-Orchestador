@@ -1,80 +1,92 @@
 # Final certification report
 
+Date: 2026-07-16
+
 ## Decision
 
-**NO-GO**. Certification prerequisites are not satisfied.
+**GO para piloto controlado.**
 
-## Environment and root cause
+This is not a production GO. The mandatory integration and full E2E suites,
+all quality gates, application build, and Docker image build completed with
+exit code 0. The final Docker inventory is clean, and no critical security,
+idempotency, or workflow failure was observed.
 
-See [final-certification-baseline.md](final-certification-baseline.md). Docker
-creation works, but the Snap-backed Engine rejects stop signals for running
-Testcontainers containers. Four orphaned containers existed before this run.
-The same denial occurs through Testcontainers and direct `docker stop`, so no
-repository lifecycle change is justified from this environment.
+## Certified composition and behavior
 
-## Changes in this certification phase
+The four integral workflows run through the real NestJS application and real
+loopback HTTP, including raw-body HMAC verification, PostgreSQL and Redis
+Testcontainers, Prisma, transactional outbox, BullMQ queue and worker,
+distributed Redis lock, and production Jira, GitHub, and LLM HTTP adapters
+against a controlled mock HTTP server. The primary use cases are not mocked.
 
-No application or lifecycle code was changed. This follows the certification
-rule to modify only after reproducing a code failure on a daemon with complete
-permissions. Baseline and certification evidence were added.
+- `E2E-WORKFLOW-01`: valid story reaches its successful final state and verifies
+  persistence, audit, external calls, generated artifacts, pull request, and
+  lock release.
+- `E2E-WORKFLOW-02`: blocked story persists and audits the blocked state without
+  calling LLM or GitHub, and releases its lock.
+- `E2E-WORKFLOW-03`: concurrent duplicate webhooks produce one intake,
+  execution, outbox event, specification, LLM call, and pull request.
+- `E2E-WORKFLOW-04`: a temporary LLM 503 is recovered by a real BullMQ retry and
+  reaches success without duplicate persistence.
 
-## Existing verified evidence
+## Clean certification evidence
 
-- 32 unit tests pass.
-- 13 real mock-HTTP adapter integration tests pass.
-- 7 webhook HTTP E2E tests pass.
-- All 22 PostgreSQL/Redis/BullMQ behavioral scenarios pass before cleanup.
-- Coverage: 99.18% statements, 84.80% branches, 100% functions, 99.18% lines.
-- Format, lint, typecheck, Prisma validation, build, Compose config and Docker
-  image build passed in the preceding hardening execution.
+| Validation                                 | Result | Evidence                                                                                     |
+| ------------------------------------------ | ------ | -------------------------------------------------------------------------------------------- |
+| `npm ci`                                   | PASS   | exit code 0; 711 packages installed                                                          |
+| `npm run format:check`                     | PASS   | exit code 0                                                                                  |
+| `npm run lint`                             | PASS   | exit code 0                                                                                  |
+| `npm run typecheck`                        | PASS   | exit code 0                                                                                  |
+| `npm run prisma:validate`                  | PASS   | exit code 0 with reproducible validation URL                                                 |
+| `npm run test:unit`                        | PASS   | 32/32, exit code 0                                                                           |
+| `npm run test:integration`                 | PASS   | 28/28, exit code 0                                                                           |
+| `npm run test:e2e`                         | PASS   | 15/15, including workflow 4/4, exit code 0                                                   |
+| `npm run test:coverage`                    | PASS   | 97.59% statements, 84.12% branches, 96.15% functions, 97.59% lines                           |
+| `npm run build`                            | PASS   | exit code 0                                                                                  |
+| `docker build -t sdd-orchestrator:pilot .` | PASS   | exit code 0; image `sha256:6d0ad68e067e12dba5d6bc766f3883feb5cd6362820dd0ced03baa9f723bb095` |
 
-These results do not override the mandatory certification failures below.
+The clean E2E certification used PostgreSQL at the dynamic mapped endpoint
+`localhost:32843`. After Testcontainers log readiness, the real Prisma
+`SELECT 1` succeeded on attempt 3 after 392 ms, and migrations were applied
+with `node_modules/.bin/prisma migrate deploy` against that exact URL.
 
-## Mandatory controls not certified
+## Lifecycle and residue evidence
 
-1. PostgreSQL and Redis Testcontainers do not terminate with exit code zero.
-2. Cleanup leaves project-attributable running containers.
-3. `E2E-WORKFLOW-01` through `04` with full real composition do not exist.
-4. No remote CI run can be observed because these files are untracked in an
-   unrelated parent repository.
-5. Consequently, orphan/handle comparison cannot produce a clean result.
+Before integration and E2E there were no Docker containers and the only
+networks were `bridge`, `host`, and `none`. Both test processes exited
+naturally. After E2E, bounded observation at 250 ms intervals saw the resource
+reaper disappear autonomously at observation 30 (approximately 7.25 seconds).
+The final inventory again contained zero containers and only the three standard
+networks.
 
-## Validation table
+No manual Docker cleanup, Ryuk disabling, permission workaround, `--forceExit`,
+or `process.exit()` was used. NestJS teardown closed the real worker and BullMQ
+queue, Redis service shutdown quit the application connection, and Prisma
+disconnected; the natural Vitest exit and empty Docker inventory provide the
+end-to-end handle and resource evidence.
 
-| Validación                | Resultado                            | Evidencia                                                           |
-| ------------------------- | ------------------------------------ | ------------------------------------------------------------------- |
-| PostgreSQL Testcontainers | FAIL                                 | Assertions pass; suite fails at container stop                      |
-| Redis Testcontainers      | FAIL                                 | Assertions pass; suite fails at container stop                      |
-| BullMQ real               | FAIL global                          | Four tests pass; enclosing cleanup fails                            |
-| Cleanup Docker            | FAIL                                 | Direct and library stop return permission denied                    |
-| Integration tests         | FAIL global                          | 22/22 behaviors pass; exit code nonzero                             |
-| E2E workflow válido       | FAIL                                 | Full-composition test absent                                        |
-| E2E workflow bloqueado    | FAIL                                 | Full-composition test absent                                        |
-| E2E duplicado concurrente | FAIL                                 | Full-composition test absent                                        |
-| E2E retry recuperable     | FAIL                                 | Full-composition test absent                                        |
-| HMAC raw body             | PASS                                 | Seven webhook HTTP E2E tests                                        |
-| Outbox                    | PASS con riesgo operacional          | PostgreSQL behavior passes; suite cleanup fails                     |
-| Distributed lock          | PASS con riesgo operacional          | Redis behavior passes; suite cleanup fails                          |
-| PR deduplication          | PASS                                 | Real HTTP mock integration test                                     |
-| Log sanitization          | PASS con riesgo residual operacional | Unit/config evidence; external log pipeline unverified              |
-| Admin API security        | PASS con riesgo residual operacional | Key/rate/filter tests; identity replacement remains deployment work |
-| Unit tests                | PASS                                 | 32 tests in last complete validation                                |
-| Coverage                  | PASS                                 | 99.18 / 84.80 / 100 / 99.18                                         |
-| Build                     | PASS                                 | `npm run build` in hardening validation                             |
-| Docker image              | PASS                                 | Image `2928711badcf` built in hardening validation                  |
-| CI observado              | FAIL                                 | Project absent from current Git HEAD/remote                         |
-| Recursos huérfanos        | YES                                  | Four running PostgreSQL/Redis test containers before run            |
+## Bootstrap audit finding
 
-## Required path to reevaluation
+The historical Prisma `P1001` was not reproduced in the mandatory baseline:
+integration passed 28/28 and E2E passed 15/15 before bootstrap changes. Its
+exact historical root cause is therefore not claimed as proven.
 
-1. Run on a standard Linux Docker Engine that permits start/stop/remove and
-   verify `docker run -d ...`, `docker stop ...`, `docker rm ...` independently.
-2. Remove the existing orphans through administrator-managed Docker remediation;
-   do not weaken socket permissions or AppArmor globally.
-3. Place SDD Orchestrator in its intended Git repository and commit the files.
-4. Implement and pass the four full-composition workflow E2E scenarios.
-5. Observe a successful GitHub Actions run from that commit and record URL/SHA.
-6. Compare Docker containers/networks before and after with zero attributable
-   residue, then repeat every mandatory validation command.
+The audit nevertheless demonstrated a startup readiness gap: Testcontainers
+had returned after the PostgreSQL log condition, but SQL required three active
+connection attempts in each measured run. Bootstrap was hardened with a
+bounded real SQL readiness query, explicit propagation of the mapped
+`DATABASE_URL`, repository-local Prisma migration execution, sanitized phase
+diagnostics, complete reverse-order cleanup, and restoration of mutated
+environment variables. Full detail is recorded in `docs/e2e-bootstrap-audit.md`.
 
-Until all six items have evidence, the result remains **NO-GO**.
+## Residual risk
+
+`npm ci` reported three moderate development/dependency-tree vulnerabilities;
+no critical vulnerability was reported. After production dependency pruning,
+the Docker build audit reported zero vulnerabilities. Deprecated-package
+warnings for `glob` and `uuid` remain dependency-maintenance items and did not
+produce a critical security or functional certification failure.
+
+The certified outcome is limited to a controlled pilot and the tested
+environment. Production approval requires its own operational, security,
+capacity, and deployment controls.

@@ -1,9 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { Redis } from 'ioredis';
 
 @Injectable()
 export class RedisRateLimiterService {
-  public constructor(private readonly redis: Redis) {}
+  public constructor(@Inject(Redis) private readonly redis: Redis) {}
   public async consume(
     scope: string,
     identity: string,

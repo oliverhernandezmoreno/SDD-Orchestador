@@ -1,12 +1,18 @@
 import { Queue, QueueEvents, UnrecoverableError, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Test, TestingModule } from '@nestjs/testing';
 import { RedisLockAdapter } from '../../src/infrastructure/locking/redis-lock.adapter';
+import { RedisRateLimiterService } from '../../src/infrastructure/security/redis-rate-limiter.service';
+import { DISTRIBUTED_LOCK_PORT } from '../../src/application/ports/repositories.port';
 import { startRedis, StartedRedis } from '../containers/redis-test-container';
 
 describe('Redis lock and BullMQ', () => {
   let redisContainer: StartedRedis;
   let redis: Redis;
+  let moduleRef: TestingModule;
+  let rateLimiter: RedisRateLimiterService;
+  let locks: RedisLockAdapter;
   const connections: Array<{ close(): Promise<void> }> = [];
   beforeAll(async () => {
     redisContainer = await startRedis();
@@ -15,25 +21,44 @@ describe('Redis lock and BullMQ', () => {
       port: redisContainer.port,
       maxRetriesPerRequest: null,
     });
+    moduleRef = await Test.createTestingModule({
+      providers: [
+        RedisRateLimiterService,
+        RedisLockAdapter,
+        { provide: Redis, useValue: redis },
+        { provide: DISTRIBUTED_LOCK_PORT, useExisting: RedisLockAdapter },
+      ],
+    }).compile();
+    rateLimiter = moduleRef.get(RedisRateLimiterService);
+    locks = moduleRef.get(DISTRIBUTED_LOCK_PORT);
   });
   afterAll(async () => {
+    await moduleRef.close();
     await Promise.all(connections.map((connection) => connection.close()));
     await redis.quit();
     await redisContainer.container.stop();
   });
   const options = () => ({ host: redisContainer.host, port: redisContainer.port });
 
+  it('resolves the rate limiter and executes eval against real Redis', async () => {
+    expect(rateLimiter).toBeDefined();
+    await expect(rateLimiter.consume('integration', 'client-1', 1, 60)).resolves.toBe(true);
+    await expect(rateLimiter.consume('integration', 'client-1', 1, 60)).resolves.toBe(false);
+  });
+
   it('REDIS-01 and LOCK-01..07 enforce token ownership, renewal and expiry', async () => {
     expect(await redis.ping()).toBe('PONG');
-    const locks = new RedisLockAdapter(redis);
+    expect(locks).toBeDefined();
     const first = await locks.acquire('sdd:issue:SFA-142', 150);
     expect(first).not.toBeNull();
+    expect(await redis.get('sdd:issue:SFA-142')).toBe(first!.token);
     expect(await locks.acquire('sdd:issue:SFA-142', 150)).toBeNull();
     expect(await first!.renew()).toBe(true);
     await redis.set('sdd:issue:foreign', 'another-token', 'PX', 500);
     const foreign = await locks.acquire('sdd:issue:foreign', 500);
     expect(foreign).toBeNull();
     await first!.release();
+    expect(await redis.exists('sdd:issue:SFA-142')).toBe(0);
     expect(await locks.acquire('sdd:issue:SFA-142', 50)).not.toBeNull();
     const oldOwner = await locks.acquire('sdd:issue:ownership', 50);
     await new Promise((resolve) => setTimeout(resolve, 80));

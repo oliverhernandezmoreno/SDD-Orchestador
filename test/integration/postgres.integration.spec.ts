@@ -1,11 +1,24 @@
 import { PrismaClient } from '@prisma/client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Test, TestingModule } from '@nestjs/testing';
 import {
+  OUTBOX_REPOSITORY,
+  EXECUTION_REPOSITORY,
+  AUDIT_PORT,
+  WEBHOOK_EVENT_REPOSITORY,
+} from '../../src/application/ports/repositories.port';
+import {
+  PrismaExecutionRepository,
+  PrismaAuditAdapter,
   PrismaOutboxRepository,
   PrismaWebhookEventRepository,
 } from '../../src/infrastructure/persistence/prisma.repositories';
 import { PrismaService } from '../../src/infrastructure/persistence/prisma.service';
-import { startPostgres, StartedPostgres } from '../containers/postgres-test-container';
+import {
+  preparePostgres,
+  startPostgres,
+  StartedPostgres,
+} from '../containers/postgres-test-container';
 
 describe('PostgreSQL persistence and outbox', () => {
   let postgres: StartedPostgres;
@@ -13,14 +26,33 @@ describe('PostgreSQL persistence and outbox', () => {
   let service: PrismaService;
   let intake: PrismaWebhookEventRepository;
   let outbox: PrismaOutboxRepository;
+  let executions: PrismaExecutionRepository;
+  let audit: PrismaAuditAdapter;
+  let moduleRef: TestingModule;
 
   beforeAll(async () => {
     postgres = await startPostgres();
     process.env.DATABASE_URL = postgres.databaseUrl;
+    await preparePostgres(postgres);
     prisma = new PrismaClient({ datasources: { db: { url: postgres.databaseUrl } } });
     service = prisma as PrismaService;
-    intake = new PrismaWebhookEventRepository(service);
-    outbox = new PrismaOutboxRepository(service);
+    moduleRef = await Test.createTestingModule({
+      providers: [
+        PrismaWebhookEventRepository,
+        PrismaExecutionRepository,
+        PrismaAuditAdapter,
+        PrismaOutboxRepository,
+        { provide: PrismaService, useValue: service },
+        { provide: WEBHOOK_EVENT_REPOSITORY, useExisting: PrismaWebhookEventRepository },
+        { provide: EXECUTION_REPOSITORY, useExisting: PrismaExecutionRepository },
+        { provide: AUDIT_PORT, useExisting: PrismaAuditAdapter },
+        { provide: OUTBOX_REPOSITORY, useExisting: PrismaOutboxRepository },
+      ],
+    }).compile();
+    intake = moduleRef.get(WEBHOOK_EVENT_REPOSITORY);
+    executions = moduleRef.get(EXECUTION_REPOSITORY);
+    audit = moduleRef.get(AUDIT_PORT);
+    outbox = moduleRef.get(OUTBOX_REPOSITORY);
   });
   beforeEach(async () => {
     await prisma.generatedArtifact.deleteMany();
@@ -31,6 +63,7 @@ describe('PostgreSQL persistence and outbox', () => {
     await prisma.webhookEvent.deleteMany();
   });
   afterAll(async () => {
+    await moduleRef.close();
     await prisma.$disconnect();
     await postgres.container.stop();
   });
@@ -41,6 +74,81 @@ describe('PostgreSQL persistence and outbox', () => {
     projectKey: 'SFA',
     correlationId: `corr-${id}`,
     payload: { eventId: id, issueKey: 'SFA-142', projectKey: 'SFA', correlationId: `corr-${id}` },
+  });
+
+  it('resolves the outbox repository and executes a real transaction', async () => {
+    expect(outbox).toBeDefined();
+    await expect(outbox.claimPending(1)).resolves.toEqual([]);
+  });
+
+  it('resolves the webhook repository with a valid PrismaService', () => {
+    expect(intake).toBeDefined();
+  });
+
+  it('resolves the execution repository and creates a queued execution', async () => {
+    expect(executions).toBeDefined();
+    const input = { issueKey: 'SFA-142', projectKey: 'SFA', eventId: 'execution-event' };
+    const execution = await executions.createQueued(input);
+    const duplicate = await executions.createQueued(input);
+
+    expect(execution).toMatchObject({ ...input, status: 'QUEUED' });
+    expect(duplicate.id).toBe(execution.id);
+    await expect(
+      prisma.sddExecution.findUnique({ where: { eventId: input.eventId } }),
+    ).resolves.toMatchObject({ ...input, status: 'QUEUED' });
+  });
+
+  it('maps a workflow payload explicitly and preserves an advanced state', async () => {
+    const workflowPayload = {
+      eventId: 'wide-workflow-event',
+      issueId: '142',
+      issueKey: 'SFA-142',
+      projectKey: 'SFA',
+      fromStatus: 'Backlog',
+      toStatus: 'Ready for Spec',
+      updatedAt: '2026-07-15T12:00:00.000Z',
+      correlationId: 'corr-wide',
+    };
+    const created = await executions.createQueued(workflowPayload);
+    await prisma.sddExecution.update({
+      where: { id: created.id },
+      data: { status: 'REVIEW', pullRequestNumber: 41 },
+    });
+    const duplicate = await executions.createQueued(workflowPayload);
+
+    expect(created).toMatchObject({
+      eventId: workflowPayload.eventId,
+      issueKey: workflowPayload.issueKey,
+      projectKey: workflowPayload.projectKey,
+      status: 'QUEUED',
+    });
+    expect(duplicate).toMatchObject({ status: 'REVIEW', pullRequestNumber: 41 });
+  });
+
+  it('resolves the audit adapter and persists an audit row', async () => {
+    expect(audit).toBeDefined();
+    const execution = await executions.createQueued({
+      eventId: 'audit-event',
+      issueKey: 'SFA-142',
+      projectKey: 'SFA',
+    });
+    await audit.write({
+      executionId: execution.id,
+      issueKey: 'SFA-142',
+      correlationId: 'test-correlation-id',
+      action: 'test.audit',
+      status: 'SUCCESS',
+      metadata: {},
+    });
+
+    await expect(
+      prisma.auditLog.findFirst({ where: { executionId: execution.id } }),
+    ).resolves.toMatchObject({
+      action: 'test.audit',
+      status: 'SUCCESS',
+      issueKey: 'SFA-142',
+      correlationId: 'test-correlation-id',
+    });
   });
 
   it('DB-01/IDEM-01 creates a webhook only once', async () => {

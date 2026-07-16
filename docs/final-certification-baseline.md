@@ -34,9 +34,10 @@ docker network ls
 docker run --rm hello-world
 ```
 
-The client can contact the Engine. `hello-world` pulled, ran and auto-removed
-successfully because it exits by itself. Before this certification run, four
-project-attributable containers were still running:
+Outside the workspace sandbox, the client can contact the Engine. `hello-world`
+ran and auto-removed successfully because it exits by itself. The four
+project-attributable containers from the earlier execution were observed in
+`Exited (255)` state before the repeated integration run:
 
 ```text
 61b6d644e462 postgres:16-alpine
@@ -45,12 +46,19 @@ cb46b5d82386 postgres:16-alpine
 d53bb4cce775 redis:7-alpine
 ```
 
-They correspond to the two prior Testcontainers executions. Both Testcontainers
-suites had completed every behavioral assertion, closed Prisma, BullMQ and
-Redis clients in the documented order, then failed specifically at
-`StartedTestContainer.stop()` with Docker HTTP 500 `permission denied`. A direct
-approved `docker stop` invocation produced the same daemon response. Therefore
-the failure is reproduced outside the test cleanup implementation.
+They correspond to two prior Testcontainers executions. On the repeated run at
+17:04 local time, all 22 integration assertions passed and the suites again
+failed specifically at `StartedTestContainer.stop()` with Docker HTTP 500
+`permission denied`. Direct `docker stop` of the newly created Redis container
+`d9a3b610555e` and PostgreSQL container `9fce6e0b05d3` produced the same daemon
+response and left both running. Therefore the failure is reproduced outside
+the test cleanup implementation even with the command approved outside the
+workspace sandbox.
+
+`npm run test:integration -- --runInBand` was also attempted exactly as
+suggested, but Vitest 3.2 rejects the Jest-only `--runInBand` option. The valid
+equivalent is `npm run test:integration` because `vitest.config.ts` already sets
+`fileParallelism: false`.
 
 ## Lifecycle inspection
 
@@ -73,9 +81,12 @@ outside repository scope and was not attempted.
 
 ## CI baseline
 
-The current directory is entirely untracked inside a parent Git repository whose
-remote is `oliverhernandezmoreno/SkilFlow-AI.git`. The current HEAD therefore
-does not contain SDD Orchestrator. Pushing a certification branch would publish
-the project into an unrelated repository and is not a safe implied action. No
-GitHub Actions run can be honestly associated with these files in the current
-repository state.
+The repository is `oliverhernandezmoreno/SDD-Orchestador` at commit
+`192268019570e81434a8b8d0f9d77903f6876237`. GitHub Actions run
+[`29449939657`](https://github.com/oliverhernandezmoreno/SDD-Orchestador/actions/runs/29449939657)
+completed successfully on 2026-07-15 from 20:52:44Z to 20:54:45Z. Its `quality`
+job passed checkout, Node setup, `npm ci`, format, lint, typecheck, Prisma
+generate/validate, unit, integration, current E2E, coverage, build, critical
+dependency audit, secret scan and Docker build. This is valid observed CI
+evidence, but its E2E step contains only the existing partial suite rather than
+the four mandatory full-workflow scenarios.

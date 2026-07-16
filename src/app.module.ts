@@ -39,6 +39,7 @@ import { ExecutionsController } from './interfaces/http/controllers/executions.c
 import { WebhookController } from './interfaces/http/controllers/webhook.controller';
 import { AdminApiKeyGuard } from './interfaces/http/guards/admin-api-key.guard';
 import { RedisRateLimiterService } from './infrastructure/security/redis-rate-limiter.service';
+import { RedisService } from './infrastructure/redis/redis.service';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnvironment }),
@@ -83,7 +84,7 @@ import { RedisRateLimiterService } from './infrastructure/security/redis-rate-li
       provide: Redis,
       inject: [ConfigService],
       useFactory: (c: ConfigService) =>
-        new Redis({
+        new RedisService({
           host: c.getOrThrow('REDIS_HOST'),
           port: c.getOrThrow<number>('REDIS_PORT'),
           password: c.get('REDIS_PASSWORD') || undefined,

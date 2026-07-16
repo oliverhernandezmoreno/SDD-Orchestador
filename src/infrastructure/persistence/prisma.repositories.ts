@@ -1,8 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import {
   AuditPort,
+  CreateQueuedExecutionCommand,
   ExecutionRecord,
   ExecutionRepository,
   OutboxRecord,
@@ -13,7 +14,7 @@ import {
 import { PrismaService } from './prisma.service';
 @Injectable()
 export class PrismaWebhookEventRepository implements WebhookEventRepository {
-  public constructor(private readonly prisma: PrismaService) {}
+  public constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
   public async accept(
     input: WebhookEventInput,
   ): Promise<import('../../application/ports/repositories.port').WebhookIntakeResult> {
@@ -79,7 +80,7 @@ export class PrismaWebhookEventRepository implements WebhookEventRepository {
 
 @Injectable()
 export class PrismaOutboxRepository implements OutboxRepository {
-  public constructor(private readonly prisma: PrismaService) {}
+  public constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
   public async claimPending(limit: number): Promise<OutboxRecord[]> {
     return this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`UPDATE "OutboxEvent" SET "status" = 'PENDING', "updatedAt" = NOW(), "lastError" = 'RecoveredStaleClaim' WHERE "status" = 'PROCESSING' AND "updatedAt" < NOW() - INTERVAL '5 minutes'`;
@@ -117,7 +118,7 @@ export class PrismaOutboxRepository implements OutboxRepository {
 }
 @Injectable()
 export class PrismaExecutionRepository implements ExecutionRepository {
-  public constructor(private readonly prisma: PrismaService) {}
+  public constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
   private map(value: {
     id: string;
     issueKey: string;
@@ -132,15 +133,19 @@ export class PrismaExecutionRepository implements ExecutionRepository {
   }): ExecutionRecord {
     return { ...value, status: value.status as ExecutionRecord['status'] };
   }
-  public async createQueued(input: {
-    issueKey: string;
-    projectKey: string;
-    eventId: string;
-  }): Promise<ExecutionRecord> {
+  public async createQueued(input: CreateQueuedExecutionCommand): Promise<ExecutionRecord> {
+    const createData = {
+      id: randomUUID(),
+      eventId: input.eventId,
+      issueKey: input.issueKey,
+      projectKey: input.projectKey,
+      status: 'QUEUED',
+      updatedAt: new Date(),
+    } satisfies Prisma.SddExecutionCreateInput;
     return this.map(
       await this.prisma.sddExecution.upsert({
         where: { eventId: input.eventId },
-        create: { id: randomUUID(), ...input, updatedAt: new Date() },
+        create: createData,
         update: {},
       }),
     );
@@ -149,8 +154,8 @@ export class PrismaExecutionRepository implements ExecutionRepository {
     id: string,
     input: Partial<ExecutionRecord> & {
       dor?: import('../../domain/jira-story/definition-of-ready').DefinitionOfReadyResult;
-      errorCode?: string;
-      errorMessage?: string;
+      errorCode?: string | null;
+      errorMessage?: string | null;
     },
   ): Promise<ExecutionRecord> {
     const { dor, ...record } = input;
@@ -228,7 +233,7 @@ export class PrismaExecutionRepository implements ExecutionRepository {
 }
 @Injectable()
 export class PrismaAuditAdapter implements AuditPort {
-  public constructor(private readonly prisma: PrismaService) {}
+  public constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
   public async write(input: Parameters<AuditPort['write']>[0]): Promise<void> {
     await this.prisma.auditLog.create({
       data: {

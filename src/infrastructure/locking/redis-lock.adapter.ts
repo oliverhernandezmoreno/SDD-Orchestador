@@ -1,10 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Redis } from 'ioredis';
 import { DistributedLock, DistributedLockPort } from '../../application/ports/repositories.port';
 @Injectable()
 export class RedisLockAdapter implements DistributedLockPort {
-  public constructor(private readonly redis: Redis) {}
+  public constructor(@Inject(Redis) private readonly redis: Redis) {}
   public async acquire(key: string, ttlMs: number): Promise<DistributedLock | null> {
     const token = randomUUID();
     const acquired = await this.redis.set(key, token, 'PX', ttlMs, 'NX');

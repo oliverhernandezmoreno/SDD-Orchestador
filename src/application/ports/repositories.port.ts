@@ -46,18 +46,19 @@ export interface ExecutionRecord {
   pullRequestNumber?: number | null;
   pullRequestUrl?: string | null;
 }
+export interface CreateQueuedExecutionCommand {
+  eventId: string;
+  issueKey: string;
+  projectKey: string;
+}
 export interface ExecutionRepository {
-  createQueued(input: {
-    issueKey: string;
-    projectKey: string;
-    eventId: string;
-  }): Promise<ExecutionRecord>;
+  createQueued(input: CreateQueuedExecutionCommand): Promise<ExecutionRecord>;
   update(
     id: string,
     input: Partial<ExecutionRecord> & {
       dor?: DefinitionOfReadyResult;
-      errorCode?: string;
-      errorMessage?: string;
+      errorCode?: string | null;
+      errorMessage?: string | null;
     },
   ): Promise<ExecutionRecord>;
   allocateVersion(issueKey: string): Promise<number>;

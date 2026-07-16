@@ -48,7 +48,7 @@ export class ProcessJiraStoryUseCase {
     @Inject(EXECUTION_REPOSITORY) private readonly executions: ExecutionRepository,
     @Inject(DISTRIBUTED_LOCK_PORT) private readonly locks: DistributedLockPort,
     @Inject(AUDIT_PORT) private readonly audit: AuditPort,
-    private readonly dor: DefinitionOfReadyEvaluator,
+    @Inject(DefinitionOfReadyEvaluator) private readonly dor: DefinitionOfReadyEvaluator,
     @Inject(WORKFLOW_CONFIGURATION) private readonly config: WorkflowConfiguration,
   ) {}
   public async execute(command: ProcessStoryCommand): Promise<void> {
@@ -56,9 +56,17 @@ export class ProcessJiraStoryUseCase {
     if (!lock) throw new DistributedLockUnavailableError(command.issueKey);
     const renewal = setInterval(() => void lock.renew(), Math.max(100, this.config.lockTtlMs / 3));
     renewal.unref();
-    const execution = await this.executions.createQueued(command);
+    const execution = await this.executions.createQueued({
+      eventId: command.eventId,
+      issueKey: command.issueKey,
+      projectKey: command.projectKey,
+    });
     try {
-      await this.executions.update(execution.id, { status: 'VALIDATING' });
+      await this.executions.update(execution.id, {
+        status: 'VALIDATING',
+        errorCode: null,
+        errorMessage: null,
+      });
       const story = await this.jira.getIssue(command.issueKey);
       const inputHash = story.inputHash();
       if (story.props.status.toLocaleLowerCase() !== this.config.ready.toLocaleLowerCase()) {

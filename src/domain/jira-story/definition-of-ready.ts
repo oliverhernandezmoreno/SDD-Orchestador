@@ -1,3 +1,4 @@
+import { Injectable } from '@nestjs/common';
 import { JiraStory } from './jira-story';
 
 export interface DefinitionOfReadyCheck {
@@ -16,6 +17,7 @@ export interface DefinitionOfReadyResult {
   warnings: string[];
 }
 
+@Injectable()
 export class DefinitionOfReadyEvaluator {
   public constructor(private readonly minimumScore = 80) {}
   public evaluate(story: JiraStory, readyStatus: string): DefinitionOfReadyResult {

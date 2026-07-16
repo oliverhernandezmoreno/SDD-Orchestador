@@ -67,7 +67,7 @@ describe('webhook HTTP security and replay', () => {
     app = module.createNestApplication({ rawBody: true });
     app.setGlobalPrefix('api/v1');
     app.useGlobalFilters(new AppErrorFilter());
-    await app.init();
+    await app.listen(0, '127.0.0.1');
   });
   beforeEach(() => {
     intake.events.clear();
