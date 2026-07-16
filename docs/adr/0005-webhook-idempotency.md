@@ -1,5 +1,7 @@
-# ADR 0005: Webhook idempotency
+# ADR 0005: Idempotencia del webhook
 
-Accepted. Unique external event IDs, deterministic BullMQ job IDs and an
-ownership-token issue lock protect event, delivery and concurrent-story levels.
-The normalized input hash supports future version/no-change decisions.
+**Estado:** aceptada.
+
+IDs externos únicos, IDs BullMQ deterministas y un lock por historia con token
+de propiedad protegen respectivamente la recepción, la entrega y la
+concurrencia. El hash normalizado permite detectar entradas sin cambios.

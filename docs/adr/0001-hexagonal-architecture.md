@@ -1,4 +1,7 @@
-# ADR 0001: Hexagonal architecture
+# ADR 0001: Arquitectura hexagonal
 
-Accepted. Domain/application policy depends on ports; NestJS, Prisma and remote
-protocols remain adapters. This enables deterministic tests and provider swaps.
+**Estado:** aceptada.
+
+La política de dominio y aplicación depende de puertos. NestJS, Prisma y los
+protocolos remotos permanecen como adaptadores. Esto permite pruebas
+deterministas y sustituir proveedores sin cambiar el núcleo del negocio.

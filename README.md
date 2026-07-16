@@ -1,63 +1,124 @@
 # SDD Orchestrator
 
-Productive MVP that receives a secured Jira transition webhook, validates a
-deterministic Definition of Ready, generates a structured SDD, publishes only
-documentation to a GitHub pull request, comments on Jira and moves the story to
-human review. It never generates or executes product code.
+## Jira → SDD → GitHub
 
-## Architecture and flow
+| Estado                      | Valor                            |
+| --------------------------- | -------------------------------- |
+| Versión                     | `v0.1.0-pilot`                   |
+| Estado                      | Línea base certificada archivada |
+| Certificación               | **GO para piloto controlado**    |
+| Preparación para producción | **NO**                           |
 
-NestJS REST API → PostgreSQL idempotency → BullMQ → issue-level Redis lock →
-Jira adapter → deterministic DoR → structured LLM JSON → Zod and semantic
-validation → deterministic Markdown → GitHub PR → Jira Spec Review. Incomplete
-stories skip LLM/GitHub and transition to Spec Blocked. See
-[architecture](docs/architecture.md).
+SDD Orchestrator recibe eventos de Jira, valida una Definition of Ready (DoR)
+determinista, genera especificaciones SDD estructuradas, renderiza artefactos
+Markdown y crea pull requests documentales en GitHub. Comenta y transiciona las
+historias Jira mediante procesamiento asíncrono con idempotencia, outbox
+transaccional y locks distribuidos. Toda especificación requiere revisión
+humana; el sistema no genera código ni realiza auto-merge.
 
-## Quick start
+## Flujos
 
-Requirements: Node.js 20+, PostgreSQL 16, Redis 7 and Docker where desired.
+```text
+Ready for Spec -> Webhook -> Outbox -> BullMQ -> Contexto Jira
+-> Definition of Ready -> Especificación LLM estructurada
+-> Artefactos Markdown -> Pull Request de GitHub -> Spec Review
+```
+
+```text
+Ready for Spec -> DoR inválida -> Comentario Jira -> Spec Blocked
+```
+
+## Tecnologías
+
+TypeScript, Node.js, NestJS, PostgreSQL, Prisma, Redis, BullMQ, Zod, Axios,
+Pino, Vitest, Testcontainers y Docker. Jira, GitHub y el proveedor LLM se
+integran mediante adaptadores HTTP.
+
+## Requisitos
+
+- Node.js 20 o posterior y npm.
+- Docker Engine con Docker Compose.
+- PostgreSQL 16 y Redis 7, locales o mediante Compose.
+
+## Inicio rápido
 
 ```bash
 cp .env.example .env
 npm ci
+docker compose up -d postgres redis
 npm run prisma:generate
 npm run prisma:migrate:deploy
 npm run start:dev
 ```
 
-Run API and worker separately in production, or use `docker compose up --build`.
-Configure every blank integration value in `.env`; startup fails fast on
-required invalid values. Database migrations run automatically for the Compose
-API service.
+Inicia el worker en otra terminal:
+
+```bash
+npm run start:worker
+```
+
+Completa primero los valores vacíos de `.env`. Consulta
+[variables de entorno](docs/setup/environment-variables.md) y
+[desarrollo local](docs/setup/local-development.md).
 
 ## API
 
-- `POST /api/v1/webhooks/jira` — HMAC/bearer secured, returns 202.
-- `GET /api/v1/health`, `/live`, `/ready`.
-- `GET /api/v1/executions`, `/executions/:id`,
-  `/issues/:issueKey/executions` — require `X-API-Key`.
+- `POST /api/v1/webhooks/jira`: webhook Jira seguro; responde `202`.
+- `GET /api/v1/health`, `/api/v1/health/live` y `/api/v1/health/ready`.
+- `GET /api/v1/executions` y `/api/v1/executions/:id`.
+- `GET /api/v1/issues/:issueKey/executions`.
 - Swagger: `/api/docs`.
 
-HMAC is hex SHA-256 over `<unix-seconds>.<exact raw body>` and is supplied as
-`X-SDD-Signature: sha256=<hex>`, with `X-SDD-Timestamp`. Bearer mode is an
-explicit MVP fallback and is disabled unless `WEBHOOK_AUTH_MODE=bearer`.
+Los endpoints administrativos requieren `X-API-Key`. La firma HMAC es SHA-256
+hexadecimal sobre `<segundos-unix>.<cuerpo-raw-exacto>` y se envía con
+`X-SDD-Timestamp` y `X-SDD-Signature: sha256=<hex>`.
+
+## Validación
 
 ```bash
-body='{"eventId":"demo-1","issueId":"142","issueKey":"SFA-142","projectKey":"SFA","fromStatus":"Backlog","toStatus":"Ready for Spec","updatedAt":"2026-07-15T12:00:00.000Z"}'
-timestamp=$(date +%s)
-signature=$(printf '%s.%s' "$timestamp" "$body" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" -hex | awk '{print $2}')
-curl -i http://localhost:3000/api/v1/webhooks/jira -H 'Content-Type: application/json' -H "X-SDD-Timestamp: $timestamp" -H "X-SDD-Signature: sha256=$signature" --data "$body"
+npm run format:check
+npm run lint
+npm run typecheck
+npm run prisma:validate
+npm run test:unit
+npm run test:integration
+npm run test:e2e
+npm run test:coverage
+npm run build
 ```
 
-## Development and quality
+| Validación             | Resultado certificado |
+| ---------------------- | --------------------- |
+| Pruebas unitarias      | 32/32 PASS            |
+| Pruebas de integración | 28/28 PASS            |
+| Pruebas E2E            | 15/15 PASS            |
+| Coverage statements    | 97,59%                |
+| Coverage branches      | 84,12%                |
+| Docker build           | PASS                  |
+| Cleanup de recursos    | PASS                  |
 
-Use `npm run format:check`, `lint`, `typecheck`, `prisma:validate`, `test:unit`,
-`test:integration`, `test:e2e`, `test:coverage`, and `build`. Integration tests
-are designed for disposable PostgreSQL/Redis and external HTTP mocks. The API
-key is intentionally MVP-only and should become workload/user identity before
-multi-tenant use.
+La evidencia completa está en el
+[reporte final de certificación](docs/certification/final-certification-report.md).
 
-Known limitation: GitHub App credential exchange is represented by an auth
-boundary but the MVP runtime adapter currently requires `GITHUB_TOKEN`; use a
-short-lived installation token with least privilege. Jira custom field rich
-ADF mapping may require instance-specific extensions.
+> **Advertencia:** esta versión está certificada únicamente para un piloto
+> controlado. No debe utilizarse en producción sin completar gestión de
+> secretos, monitoreo, alertas, backups, pruebas de carga y procedimientos
+> operacionales.
+
+## Documentación
+
+- [Índice completo](docs/README.md)
+- [Arquitectura](docs/architecture/overview.md)
+- [Configuración](docs/setup/local-development.md)
+- [Operaciones y runbook del piloto](docs/operations/pilot-runbook.md)
+- [Calidad y seguridad](docs/quality/testing-strategy.md)
+- [Certificación](docs/certification/certification-summary.md)
+- [Línea base archivada](docs/archive/archived-version.md)
+- [ADR](docs/adr/README.md)
+- [Release notes](RELEASE_NOTES.md)
+- [Roadmap](ROADMAP.md)
+- [Contribución](CONTRIBUTING.md)
+- [Política de seguridad](SECURITY.md)
+
+La licencia debe ser definida por el propietario antes de publicación o
+distribución externa.
